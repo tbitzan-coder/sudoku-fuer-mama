@@ -1,59 +1,72 @@
-const CACHE_NAME = "sudoku-fuer-mama-v1";
-const BASE = self.registration.scope;
-const APP_SHELL = [
-  BASE,
-  new URL("index.html", BASE).href,
-  new URL("manifest.webmanifest", BASE).href,
-  new URL("icons/icon.svg", BASE).href,
-  new URL("icons/icon-192.png", BASE).href,
-  new URL("icons/icon-512.png", BASE).href,
-];
+const CACHE_NAME = "sudoku-fuer-mama-pages-v1";
+const BASE_URL = self.registration.scope;
+const PRECACHE_MANIFEST_URL = new URL("precache-manifest.json", BASE_URL).href;
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_SHELL))
-      .then(() => self.skipWaiting())
-  );
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    const manifestResponse = await fetch(PRECACHE_MANIFEST_URL, { cache: "no-cache" });
+
+    if (!manifestResponse.ok) {
+      throw new Error(`Precache manifest could not be loaded: ${manifestResponse.status}`);
+    }
+
+    const files = await manifestResponse.json();
+    const urls = [...new Set([
+      BASE_URL,
+      ...files.map((file) => new URL(file, BASE_URL).href),
+    ])];
+
+    await cache.addAll(urls);
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(
-    caches.keys()
-      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))))
-      .then(() => self.clients.claim())
-  );
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(
+      keys
+        .filter((key) => key.startsWith("sudoku-fuer-mama-pages-") && key !== CACHE_NAME)
+        .map((key) => caches.delete(key)),
+    );
+    await self.clients.claim();
+  })());
 });
 
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET") return;
+
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin) return;
+  // Do not intercept other GitHub Pages projects hosted on the same origin.
+  if (url.origin !== self.location.origin || !url.href.startsWith(BASE_URL)) return;
 
   if (request.mode === "navigate") {
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-          return response;
-        })
-        .catch(async () => (await caches.match(request)) || caches.match(BASE))
-    );
+    event.respondWith((async () => {
+      try {
+        const response = await fetch(request);
+        if (response.ok) {
+          const cache = await caches.open(CACHE_NAME);
+          await cache.put(request, response.clone());
+        }
+        return response;
+      } catch {
+        return (await caches.match(request)) || caches.match(BASE_URL);
+      }
+    })());
     return;
   }
 
-  event.respondWith(
-    caches.match(request).then((cached) => {
-      if (cached) return cached;
-      return fetch(request).then((response) => {
-        if (response.ok) {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-        }
-        return response;
-      });
-    })
-  );
+  event.respondWith((async () => {
+    const cached = await caches.match(request);
+    if (cached) return cached;
+
+    const response = await fetch(request);
+    if (response.ok) {
+      const cache = await caches.open(CACHE_NAME);
+      await cache.put(request, response.clone());
+    }
+    return response;
+  })());
 });
