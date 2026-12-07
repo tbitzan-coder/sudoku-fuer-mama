@@ -76,11 +76,15 @@ function App() {
   const [selected, setSelected] = useState([0, 0]);
   const [activeTab, setActiveTab] = useState("sudoku");
   const [fontScale, setFontScale] = useState(() => readSettings().fontScale);
+  const [showWrongEntries, setShowWrongEntries] = useState(() => readSettings().showWrongEntries);
   const [showSolution, setShowSolution] = useState(false);
   const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
   const [calendarMonth, setCalendarMonth] = useState(() => new Date(today.getFullYear(), today.getMonth(), 1));
   const [selectedHistoryDay, setSelectedHistoryDay] = useState(null);
-  const pinchStart = useRef(null);
+  const gesture = useRef(null);
+  const activeTouches = useRef(new Map());
+  const viewportRef = useRef(null);
 
   const board = daily.board;
   const selectedValue = board[selected[0]][selected[1]];
@@ -106,8 +110,8 @@ function App() {
   }, [daily]);
 
   useEffect(() => {
-    writeSettings({ fontScale });
-  }, [fontScale]);
+    writeSettings({ fontScale, showWrongEntries });
+  }, [fontScale, showWrongEntries]);
 
   function updateBoard(nextBoard) {
     const completed = isBoardComplete(nextBoard) && isBoardCorrect(nextBoard, daily.solution);
@@ -199,27 +203,75 @@ function App() {
     });
   }
 
-  function handlePinchStart(event) {
-    if (event.touches.length === 2) {
-      const dx = event.touches[0].clientX - event.touches[1].clientX;
-      const dy = event.touches[0].clientY - event.touches[1].clientY;
-      pinchStart.current = { distance: Math.hypot(dx, dy), zoom };
+  function touchPoint(touch) { return { x: touch.clientX, y: touch.clientY }; }
+
+  function handleGestureStart(event) {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    for (const touch of event.changedTouches) activeTouches.current.set(touch.identifier, touchPoint(touch));
+    const points = [...activeTouches.current.values()];
+    if (points.length >= 2) {
+      const [a, b] = points;
+      const midpoint = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      gesture.current = {
+        mode: "pinch", distance: Math.hypot(a.x - b.x, a.y - b.y), zoom,
+        pan: { ...pan }, midpoint,
+        focal: { x: (midpoint.x - viewport.getBoundingClientRect().left - pan.x) / zoom,
+          y: (midpoint.y - viewport.getBoundingClientRect().top - pan.y) / zoom },
+      };
+    } else if (points.length === 1 && zoom > 1) {
+      gesture.current = { mode: "pan", point: points[0], pan: { ...pan } };
     }
   }
 
-  function handlePinchMove(event) {
-    if (event.touches.length !== 2 || !pinchStart.current) return;
-    event.preventDefault();
-    const dx = event.touches[0].clientX - event.touches[1].clientX;
-    const dy = event.touches[0].clientY - event.touches[1].clientY;
-    const distance = Math.hypot(dx, dy);
-    const nextZoom = pinchStart.current.zoom * distance / pinchStart.current.distance;
-    setZoom(Math.min(1.8, Math.max(1, nextZoom)));
+  function clampPan(nextPan, nextZoom) {
+    const viewport = viewportRef.current;
+    if (!viewport) return nextPan;
+    const rect = viewport.getBoundingClientRect();
+    const content = viewport.querySelector(".grid-zoom-content");
+    const width = content?.offsetWidth || rect.width;
+    const height = content?.offsetHeight || rect.height;
+    return {
+      x: Math.min(0, Math.max(rect.width - width * nextZoom, nextPan.x)),
+      y: Math.min(0, Math.max(rect.height - height * nextZoom, nextPan.y)),
+    };
   }
 
-  function handlePinchEnd(event) {
-    if (event.touches.length < 2) pinchStart.current = null;
+  function handleGestureMove(event) {
+    for (const touch of event.changedTouches) activeTouches.current.set(touch.identifier, touchPoint(touch));
+    const points = [...activeTouches.current.values()];
+    if (!gesture.current) return;
+    event.preventDefault();
+    if (gesture.current.mode === "pinch" && points.length >= 2) {
+      const [a, b] = points;
+      const midpoint = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      const distance = Math.hypot(a.x - b.x, a.y - b.y);
+      const nextZoom = Math.min(2.5, Math.max(1, gesture.current.zoom * distance / Math.max(1, gesture.current.distance)));
+      const rect = viewportRef.current.getBoundingClientRect();
+      const nextPan = {
+        x: midpoint.x - rect.left - gesture.current.focal.x * nextZoom,
+        y: midpoint.y - rect.top - gesture.current.focal.y * nextZoom,
+      };
+      setZoom(nextZoom);
+      setPan(nextZoom === 1 ? { x: 0, y: 0 } : clampPan(nextPan, nextZoom));
+    } else if (gesture.current.mode === "pan" && points.length === 1) {
+      const point = points[0];
+      const nextPan = { x: gesture.current.pan.x + point.x - gesture.current.point.x,
+        y: gesture.current.pan.y + point.y - gesture.current.point.y };
+      setPan(clampPan(nextPan, zoom));
+    }
   }
+
+  function handleGestureEnd(event) {
+    for (const touch of event.changedTouches) activeTouches.current.delete(touch.identifier);
+    if (activeTouches.current.size === 0) gesture.current = null;
+    else if (activeTouches.current.size === 1 && zoom > 1) {
+      const point = [...activeTouches.current.values()][0];
+      gesture.current = { mode: "pan", point, pan: { ...pan } };
+    }
+  }
+
+  function resetZoom() { setZoom(1); setPan({ x: 0, y: 0 }); }
 
   function changeMonth(offset) {
     const next = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + offset, 1);
@@ -268,13 +320,13 @@ function App() {
             </section>
 
             <section className="game-card" aria-label="Sudoku-Spiel">
-              <div className="grid-zoom-viewport"
-                onTouchStart={handlePinchStart}
-                onTouchMove={handlePinchMove}
-                onTouchEnd={handlePinchEnd}
-                onTouchCancel={handlePinchEnd}
+              <div className="grid-zoom-viewport" ref={viewportRef}
+                onTouchStart={handleGestureStart}
+                onTouchMove={handleGestureMove}
+                onTouchEnd={handleGestureEnd}
+                onTouchCancel={handleGestureEnd}
               >
-                <div className="grid-zoom-content" style={{ width: `${zoom * 100}%` }}>
+                <div className="grid-zoom-content" style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}>
                   <div className="grid-with-row-notes">
                     <div className="row-notes" aria-label="Notizen zu den Zeilen">
                       {daily.notes.rows.map((note, index) => (
@@ -292,6 +344,7 @@ function App() {
                           (Math.floor(r / 3) === Math.floor(selected[0] / 3) &&
                            Math.floor(c / 3) === Math.floor(selected[1] / 3));
                         const conflict = !showSolution && hasConflict(board, r, c);
+                        const wrong = !showSolution && showWrongEntries && !fixed && value !== 0 && value !== daily.solution[r][c];
                         const hinted = daily.hintTarget?.row === r && daily.hintTarget?.col === c;
                         return (
                           <button key={`${r}-${c}`} className={[
@@ -299,7 +352,7 @@ function App() {
                             related && !chosen ? "related" : "",
                             sameValue && !chosen ? "same-value" : "",
                             fixed || showSolution ? "fixed" : "editable",
-                            conflict ? "conflict" : "", hinted ? "hinted" : "",
+                            conflict || wrong ? "conflict" : "", wrong ? "wrong-entry" : "", hinted ? "hinted" : "",
                             c === 2 || c === 5 ? "box-right" : "",
                             r === 2 || r === 5 ? "box-bottom" : "",
                           ].filter(Boolean).join(" ")}
@@ -346,7 +399,9 @@ function App() {
               <div className="hint-cycle-caption">
                 Bereits gestartete Tipp-Zyklen: {daily.hintCycles}
               </div>
-              <div className="zoom-caption">Tipp: Mit zwei Fingern kannst du das Sudoku vergrößern.</div>
+              <div className="zoom-caption">Mit zwei Fingern zoomen, bei Vergrößerung mit einem Finger verschieben.
+                {zoom > 1 && <button className="zoom-reset" onClick={resetZoom}>Ansicht zurücksetzen</button>}
+              </div>
             </section>
             <p className="gentle-footnote">Ganz ohne Eile. Du bestimmst das Tempo. ♡</p>
           </>
@@ -429,10 +484,15 @@ function App() {
               </select>
             </div>
             <div className="setting-row">
-              <div><strong>Sudoku-Vergrößerung</strong><small>Mit zwei Fingern direkt auf dem Spielfeld</small></div>
-              <span className="setting-value">Bis 180 %</span>
+              <div><strong>Fehler direkt anzeigen</strong><small>Falsche Zahlen werden dezent markiert</small></div>
+              <input type="checkbox" checked={showWrongEntries}
+                onChange={(event) => setShowWrongEntries(event.target.checked)} aria-label="Fehler direkt anzeigen" />
             </div>
-            <p className="settings-note">Deine Schriftgröße wird automatisch auf diesem Gerät gespeichert.</p>
+            <div className="setting-row">
+              <div><strong>Sudoku-Vergrößerung</strong><small>Mit zwei Fingern zoomen, anschließend verschieben</small></div>
+              <span className="setting-value">Bis 250 %</span>
+            </div>
+            <p className="settings-note">Deine Einstellungen werden automatisch auf diesem Gerät gespeichert.</p>
           </section>
         )}
 

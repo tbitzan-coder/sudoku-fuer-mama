@@ -29,9 +29,10 @@ export function readSettings() {
     return {
       fontScale: ["small", "normal", "large", "larger"].includes(parsed.fontScale)
         ? parsed.fontScale : "normal",
+      showWrongEntries: Boolean(parsed.showWrongEntries),
     };
   } catch {
-    return { fontScale: "normal" };
+    return { fontScale: "normal", showWrongEntries: false };
   }
 }
 

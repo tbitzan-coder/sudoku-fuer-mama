@@ -61,3 +61,35 @@
 @media (max-width:380px) {
   .grid-zoom-content .column-notes { width:calc(100% - 23px); }
 }
+
+/* Focal-point zoom with free panning */
+.grid-zoom-viewport {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.grid-zoom-content {
+  width: 100%;
+  min-width: 0;
+  transform-origin: top left;
+  will-change: transform;
+}
+.grid-zoom-content .grid-with-row-notes,
+.grid-zoom-content .sudoku-grid { width: 100%; }
+.grid-zoom-content .column-notes { width: calc(100% - 30px); }
+.zoom-caption { line-height: 1.7; }
+.zoom-reset {
+  display: inline-block;
+  margin-left: 8px;
+  border: 0;
+  background: transparent;
+  color: #687b60;
+  text-decoration: underline;
+  font: inherit;
+  cursor: pointer;
+}
+.sudoku-cell.wrong-entry { color: #a64e43; background: #f8e2dc; }
+.grid-zoom-viewport { aspect-ratio: 1 / 1.08; }

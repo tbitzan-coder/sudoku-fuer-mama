@@ -83,10 +83,33 @@ function fillGrid(grid, random) {
   return false;
 }
 
+export function isValidSolvedGrid(grid) {
+  if (!Array.isArray(grid) || grid.length !== SIZE ||
+      grid.some((row) => !Array.isArray(row) || row.length !== SIZE)) return false;
+  const expected = [...DIGITS].sort().join("");
+  const validUnit = (values) => values.every((value) => Number.isInteger(value) && value >= 1 && value <= 9) &&
+    [...values].sort().join("") === expected;
+  for (let index = 0; index < SIZE; index += 1) {
+    if (!validUnit(grid[index]) || !validUnit(grid.map((row) => row[index]))) return false;
+  }
+  for (let boxRow = 0; boxRow < SIZE; boxRow += BOX) {
+    for (let boxCol = 0; boxCol < SIZE; boxCol += BOX) {
+      const values = [];
+      for (let r = boxRow; r < boxRow + BOX; r += 1) {
+        for (let c = boxCol; c < boxCol + BOX; c += 1) values.push(grid[r][c]);
+      }
+      if (!validUnit(values)) return false;
+    }
+  }
+  return true;
+}
+
 export function createSolvedGrid(seed = "sudoku") {
   const random = createRandom(hashSeed(String(seed)));
   const grid = Array.from({ length: SIZE }, () => Array(SIZE).fill(0));
-  fillGrid(grid, random);
+  if (!fillGrid(grid, random) || !isValidSolvedGrid(grid)) {
+    throw new Error("Die Sudoku-Lösung konnte nicht korrekt erzeugt werden.");
+  }
   return grid;
 }
 
@@ -147,7 +170,12 @@ export function generateDailyPuzzle(dateKey = getLocalDateKey()) {
   const random = createRandom(hashSeed(`ein-sudoku-fuer-mama:${dateKey}`));
   const difficulty = DIFFICULTIES[Math.floor(random() * DIFFICULTIES.length)];
   const solution = createSolvedGrid(`${dateKey}:solution`);
+  if (!isValidSolvedGrid(solution)) throw new Error("Ungültige Sudoku-Lösung erzeugt.");
   const { puzzle, clueCount } = createUniquePuzzle(solution, CLUE_TARGETS[difficulty], random);
+  const cluesMatch = puzzle.every((row, r) => row.every((value, c) => value === 0 || value === solution[r][c]));
+  if (!cluesMatch || countSolutions(puzzle, 2) !== 1 || solveSudoku(puzzle)?.toString() !== solution.toString()) {
+    throw new Error("Das erzeugte Sudoku hat keine eindeutige, passende Lösung.");
+  }
   return { date: dateKey, difficulty, puzzle, solution, clueCount };
 }
 
